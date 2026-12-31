@@ -4,7 +4,7 @@ import { HAND_R, HEAD_R, BODY_R, BODY_DROP, MATERIALS } from './world.js';
 
 export const TUNING = {
   gravity: 9.8, reach: 1.05, launchGain: 1.12, launchMin: 0.35, launchMax: 7.4, memory: 0.085,
-  skin: 0.018, letGo: 0.75, airDrag: 0.02, terminal: 24
+  skin: 0.006, carry: 0.13, give: 0.03, slide: 1.1, rest: 14, letGo: 0.75, airDrag: 0.02, terminal: 24
 };
 const len = v => Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 
@@ -16,9 +16,10 @@ export class ArmLocomotion {
     this.hands = [0, 1].map(() => ({ at: [0, 1, 0], want: [0, 1, 0], prevWant: [0, 1, 0], touching: false, normal: [0, 1, 0], mat: 'soil', active: false, wet: false }));
     this.history = []; this.events = []; this.airTime = 0;
     this.mods = { speed: 1, jump: 1, gravity: 1 }; this.thrust = null; this.noclip = false; this.scale = 1; // developer menu only
+    this.carry = [0, 0, 0]; this.scrape = 0;
   }
   teleport(p, yaw = this.yaw, headLocal = [0, 1.4, 0]) {
-    this.yaw = yaw; this.vel = [0, 0, 0]; this.history.length = 0;
+    this.yaw = yaw; this.vel = [0, 0, 0]; this.carry = [0, 0, 0]; this.history.length = 0;
     const h = this.turned(headLocal); this.pos = [p[0] - h[0], p[1] - h[1], p[2] - h[2]]; this.head = [...p];
     for (const k of this.hands) { k.active = false; k.touching = false; }
   }
@@ -33,7 +34,7 @@ export class ArmLocomotion {
   }
   // headLocal / handLocals: tracked positions in play-area space. A null hand is untracked.
   step(dt, headLocal, handLocals) {
-    this.events.length = 0;
+    this.events.length = 0; this.clock = (this.clock || 0) + dt;
     dt = Math.min(dt, 0.05); if (dt <= 0) return;
     const T = this.scale === 1 ? this.tune : { ...this.tune, reach: this.tune.reach * this.scale, letGo: this.tune.letGo * this.scale }, neck = 0.12 * this.scale, W = this.world, startPos = [...this.pos];
 
@@ -42,11 +43,12 @@ export class ArmLocomotion {
     this.moveHead(this.toWorld(headLocal));
 
     // 2. Hands
-    let push = [0, 0, 0], planted = 0, slipping = 0;
+    let push = [0, 0, 0], planted = 0, slipping = 0; const pulls = [null, null];
     const shoulder = [this.head[0], this.head[1] - neck, this.head[2]];
     this.hands.forEach((h, i) => {
       const local = handLocals[i];
       if (!local) { h.active = false; h.touching = false; return; }
+      const o = h.localWas || local; h.pace = (h.pace || 0) * 0.6 + 0.4 * Math.hypot(local[0] - o[0], local[1] - o[1], local[2] - o[2]) / dt; h.localWas = [...local]; // how fast the real hand is moving
       const want = this.toWorld(local), arm = [want[0] - shoulder[0], want[1] - shoulder[1], want[2] - shoulder[2]], L = len(arm);
       if (L > T.reach) for (let k = 0; k < 3; k++) want[k] = shoulder[k] + arm[k] * T.reach / L;
       h.prevWant = h.active ? h.want : want; h.want = want;
@@ -68,7 +70,8 @@ export class ArmLocomotion {
         h.at = h.at.map((v, k) => v + (want[k] - v) * f);
         if (f < 1) {
           h.touching = true; h.normal = W.normal(...h.at); h.mat = W.material(...h.at);
-          if (!was) this.events.push({ type: 'touch', hand: i, mat: h.mat, speed: len(want.map((v, k) => (v - h.prevWant[k]) / dt)) });
+          if (!was && this.clock - (h.tapAt ?? -1) > 0.09) this.events.push({ type: 'touch', hand: i, mat: h.mat, speed: len(want.map((v, k) => (v - h.prevWant[k]) / dt)) });
+          h.tapAt = this.clock;
         }
       }
       if (h.touching) {
@@ -81,7 +84,7 @@ export class ArmLocomotion {
           h.at = h.at.map((v, k) => v + (to[k] - v) * f);
           const d = W.dist(...h.at) - HAND_R; if (Math.abs(d) < 0.05) { h.normal = W.normal(...h.at); h.at = h.at.map((v, k) => v - h.normal[k] * d); }
         }
-        for (let k = 0; k < 3; k++) push[k] += h.at[k] - want[k];
+        pulls[i] = h.at.map((v, k) => v - want[k]); for (let k = 0; k < 3; k++) push[k] += pulls[i][k];
         planted++; slipping += m.slip;
       }
     });
@@ -92,6 +95,17 @@ export class ArmLocomotion {
     if (planted) {
       move = push.map(v => v / planted);
       const slip = slipping / planted;
+      if (!this.wasPlanted && slip <= 0.3) { // a hand coming down does not stop you dead: speed along the surface fades over a moment
+        const n = this.hands.find(h => h.touching).normal, v = this.vel, into = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
+        this.carry = v.map((c, k) => c - into * n[k]); if (this.carry[1] < 0) this.carry[1] = 0; // but falling is caught at once
+      }
+      const fade = Math.exp(-dt / T.carry), drift = slip <= 0.3 ? this.carry.map(c => c * dt) : [0, 0, 0]; this.carry = this.carry.map(c => c * fade);
+      for (let k = 0; k < 3; k++) move[k] += drift[k];
+      const fight = pulls[0] && pulls[1] && pulls[0][0] * pulls[1][0] + pulls[0][1] * pulls[1][1] + pulls[0][2] * pulls[1][2] < 0, give = fight ? 1 - Math.exp(-dt / T.give) : 0;
+      this.hands.forEach((h, i) => { // planted hands glide with that drift, and a resting hand gives way to a pulling one
+        if (!h.touching) return; const idle = h.pace < 0.5 * this.hands[1 - i].pace, g = h.want.map((v, k) => (v - h.at[k]) * (idle ? give : 0) + drift[k]), into = g[0] * h.normal[0] + g[1] * h.normal[1] + g[2] * h.normal[2]; if (len(g) < 1e-6) return;
+        const to = h.at.map((v, k) => v + g[k] - into * h.normal[k]), f = W.sweep(h.at, to, HAND_R); h.at = h.at.map((v, k) => v + (to[k] - v) * f); const d = W.dist(...h.at) - HAND_R; if (Math.abs(d) < 0.05) { h.normal = W.normal(...h.at); h.at = h.at.map((v, k) => v - h.normal[k] * d); }
+      });
       if (slip > 0.3) { // on ice you keep sliding under your own speed
         this.vel[1] = 0; const keep = slip;
         move[0] += this.vel[0] * dt * keep; move[2] += this.vel[2] * dt * keep;
@@ -104,8 +118,10 @@ export class ArmLocomotion {
       for (let k = 0; k < 3; k++) this.vel[k] *= drag * (s > T.terminal ? T.terminal / s : 1);
       move = this.vel.map(v => v * dt);
     }
-    const before = [...this.head];
+    const before = [...this.head]; this.scrape = 0;
     this.moveHead(this.head.map((v, k) => v + move[k]), !planted);
+    if (!this.scrape && !planted && !this.noclip) { const h = this.head, y = h[1] - BODY_DROP * this.scale; if (W.dist(h[0], y, h[2]) - BODY_R * this.scale < 0.004 && W.material(h[0], y, h[2]) !== 'ice' && W.normal(h[0], y, h[2])[1] > 0.6) this.scrape = 1; }
+    if (this.scrape && !planted) { const v = this.vel, f = Math.exp(-(Math.hypot(v[0], v[2]) < 0.8 ? T.rest : T.slide) * dt); v[0] *= f; v[2] *= f; } // bodies glide, then settle
     const real = this.head.map((v, k) => (v - before[k]) / dt);
 
     // 4. Launch: the recent average speed of the body becomes its momentum on release
@@ -115,9 +131,9 @@ export class ArmLocomotion {
     if (planted) {
       this.wasPlanted = true; this.airTime = 0;
       const icy = slipping / planted > 0.3;
-      this.launch = [0, 0, 0]; let w = 0;
-      for (const e of this.history) if (e.planted) { w += e.dt; for (let k = 0; k < 3; k++) this.launch[k] += e.v[k] * e.dt; }
-      for (let k = 0; k < 3; k++) this.launch[k] /= w || 1;
+      // take the strongest short stretch of the push, so easing off as you let go doesn't weaken it
+      this.launch = [0, 0, 0]; const H = this.history; let best = -1;
+      for (let a = 0; a < H.length; a++) { let w = 0; const v = [0, 0, 0]; for (let b = a; b < H.length && H[b].planted; b++) { w += H[b].dt; for (let k = 0; k < 3; k++) v[k] += H[b].v[k] * H[b].dt; if (w >= 0.034 || b === H.length - 1 && a === 0) { const m = len(v) / w; if (m > best) { best = m; this.launch = v.map(c => c / w); } } } }
       if (!icy) this.vel = [0, 0, 0];
       else for (const k of [0, 2]) if (Math.abs(this.launch[k]) > Math.abs(this.vel[k])) this.vel[k] = this.launch[k];
     } else {
@@ -181,7 +197,7 @@ export class ArmLocomotion {
                 for (let k = 0; k < 3; k++) v[k] += n[k] * (out - vn);
                 if (out > 1.5) { this.events.push({ type: 'bounce', mat }); it = 5; s = steps; break; }
               }
-              if (n[1] > 0.6 && mat !== 'ice') { const f = Math.exp(-0.09); v[0] *= f; v[2] *= f; } // bodies scrape to a stop
+              if (n[1] > 0.6 && mat !== 'ice') this.scrape = 1;
             }
           }
         }
