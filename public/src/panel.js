@@ -1,0 +1,57 @@
+// The potting-bench terminal. A real touch screen in the world: poke it with a finger,
+// or point and squeeze the trigger. The same screen is used by the pop-up tablet.
+import * as T from '../vendor/three.js'; import { MODES, COSMETICS, colorOf, cleanName } from '../shared/game.js'; import { MAPS } from '../shared/maps.js';
+const W = 1200, H = 780, C = { bg: '#12333a', card: '#1d4a50', hi: '#ff7f5c', text: '#fff3d9', dim: '#9cc7bf', ok: '#8fd468', off: '#28595f' }, FONT = 'px "Trebuchet MS",system-ui,sans-serif';
+export class Panel {
+  constructor(scene, app) {
+    this.app = app; this.page = 'play'; this.entry = null; this.toast = ''; this.map = 0; this.mode = 2; this.cv = document.createElement('canvas'); this.cv.width = W; this.cv.height = H; this.c = this.cv.getContext('2d'); this.tex = new T.CanvasTexture(this.cv); this.tex.colorSpace = T.SRGBColorSpace; this.tex.anisotropy = 4; this.tex.generateMipmaps = true; this.tex.minFilter = T.LinearMipmapLinearFilter;
+    const mat = new T.MeshBasicMaterial({ map: this.tex }), geo = new T.PlaneGeometry(1.5, .975); this.kiosk = new T.Mesh(geo, mat); this.tablet = new T.Mesh(geo, mat); this.tablet.scale.setScalar(.42); const back = new T.Mesh(new T.BoxGeometry(1.6, 1.07, .07), new T.MeshLambertMaterial({ color: 0xd9694a })); back.position.z = -.04; this.tablet.add(back); this.tablet.visible = false; scene.add(this.kiosk, this.tablet);
+    this.dot = new T.Mesh(new T.SphereGeometry(.012, 8, 6), new T.MeshBasicMaterial({ color: 0xffffff, depthTest: false })); this.dot.renderOrder = 9; this.dot.visible = false; scene.add(this.dot); this.fingers = [{}, {}]; this.buttons = []; this.dirty = true;
+  }
+  place(map) { const k = map.kiosk; this.kiosk.position.set(...k.p); this.kiosk.rotation.set(k.pitch, 0, 0); this.kiosk.updateMatrixWorld(); this.dirty = true; }
+  toggleTablet(head, yaw) { const t = this.tablet; t.visible = !t.visible; if (t.visible) { t.position.set(head.x - Math.sin(yaw) * .5, head.y - .16, head.z - Math.cos(yaw) * .5); t.rotation.set(-.35, yaw, 0, 'YXZ'); t.updateMatrixWorld(); this.dirty = true; } }
+  say(msg) { this.toast = msg; this.dirty = true; clearTimeout(this.tt); this.tt = setTimeout(() => { this.toast = ''; this.dirty = true; }, 3500); }
+  // tips: [{tip:Vector3, dir:Vector3, trigger:bool}|null] for each hand
+  update(tips, haptic) {
+    this.dot.visible = false; this.hover = null;
+    tips.forEach((h, i) => { const F = this.fingers[i]; if (!h) { F.in = true; return; } let aimed = null;
+      for (const s of [this.tablet, this.kiosk]) { if (!s.visible) continue; const l = s.worldToLocal(h.tip.clone()), k = s.scale.x, inside = Math.abs(l.x) < .75 && Math.abs(l.y) < .4875, z = l.z * k;
+        if (inside && z < .3 && z > -.25) { if (z < .015 && F.on === s && !F.in) { F.in = true; this.press(l, haptic, i); } else if (z > .03) { F.in = false; F.on = s; } this.dot.visible = true; this.dot.position.copy(s.localToWorld(l.clone().setZ(.004))); this.find(l); return; }
+        const d = h.dir.clone().transformDirection(s.matrixWorld.clone().invert()); if (l.z > 0 && z < 2.4 && d.z < -.15) { const q = l.clone().addScaledVector(d, -l.z / d.z); if (Math.abs(q.x) < .75 && Math.abs(q.y) < .4875 && !aimed) aimed = { s, q }; } }
+      F.in = true; F.on = null; if (aimed) { this.dot.visible = true; this.dot.position.copy(aimed.s.localToWorld(aimed.q.clone().setZ(.004))); this.find(aimed.q); if (h.trigger && !F.trig) this.press(aimed.q, haptic, i); } F.trig = h.trigger; });
+    if (this.hover !== this.lastHover) { this.lastHover = this.hover; this.dirty = true; } if (this.dirty) this.draw();
+  }
+  find(l) { const x = (l.x / 1.5 + .5) * W, y = (.5 - l.y / .975) * H; const b = this.buttons.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h); if (b) this.hover = b.key; return b; }
+  press(l, haptic, i) { const b = this.find(l); if (!b) return; haptic(i, .5, 25); this.app.sound.play('click'); b.fn(); this.dirty = true; }
+  click(label) { const b = this.buttons.find(b => b.key === label); if (!b) throw new Error('no button ' + label + ' in ' + this.buttons.map(b => b.key)); return b; }
+  btn(key, x, y, w, h, label, fn, { on, sub, size = 34, col } = {}) { const c = this.c; c.fillStyle = on ? C.hi : col || C.off; if (this.hover === key) c.fillStyle = on ? '#ff9a7d' : '#3a7a80'; c.beginPath(); c.roundRect(x, y, w, h, 18); c.fill(); if (label) this.text(label, x + w / 2, y + h / 2 - (sub ? 14 : 0), size, on ? '#33130a' : C.text, 'center', w - 16); if (sub) this.text(sub, x + w / 2, y + h / 2 + 22, 22, on ? '#33130a' : C.dim, 'center', w - 16); this.buttons.push({ key, x, y, w, h, fn }); }
+  text(s, x, y, size = 30, col = C.text, al = 'left', max) { const c = this.c; c.font = '700 ' + size + FONT; c.fillStyle = col; c.textAlign = al; c.textBaseline = 'middle'; c.fillText(s, x, y, max); }
+  go(p) { this.page = p; this.entry = null; this.dirty = true; }
+  draw() {
+    this.dirty = false; const c = this.c, a = this.app; this.buttons = []; c.fillStyle = C.bg; c.fillRect(0, 0, W, H);
+    [['play', 'Play'], ['rooms', 'Rooms'], ['look', 'Paint'], ['shop', 'Shop'], ['people', 'Players'], ['settings', 'Settings']].forEach(([k, l], i) => this.btn('tab:' + k, 24, 100 + i * 108, 220, 94, l, () => this.go(k), { on: this.page === k, size: 36 }));
+    this.text('BRAMBLE BOTS', 28, 52, 27, C.hi, 'left', 220); const s = a.state; this.text(a.code ? `${a.open ? 'Public' : 'Private'} room ${a.code}  ·  ${s?.players.length || 1}/10` : 'Not in a room', 280, 52, 32); this.text('⚙ ' + (a.profile?.cogs ?? 0), W - 36, 52, 36, '#ffd05c', 'right'); this['p_' + this.page](c, a);
+    if (this.toast) { c.fillStyle = C.hi; c.beginPath(); c.roundRect(280, H - 76, W - 310, 60, 16); c.fill(); this.text(this.toast, 280 + (W - 310) / 2, H - 45, 30, '#33130a', 'center', W - 340); } this.tex.needsUpdate = true;
+  }
+  p_play(c, a) {
+    this.text('Map', 280, 112, 30, C.dim); MAPS.forEach((m, i) => this.btn('map:' + m.id, 280 + i % 3 * 300, 136 + Math.floor(i / 3) * 104, 286, 92, m.name, () => { this.map = i; }, { on: this.map === i, sub: m.kind, size: 28 }));
+    this.text('Game mode', 280, 370, 30, C.dim); MODES.forEach((m, i) => this.btn('mode:' + m.id, 280 + i * 180, 394, 168, 80, m.name, () => { this.mode = i; }, { on: this.mode === i, size: 27 })); this.text(MODES[this.mode].about, 280, 510, 28, C.text, 'left', 890);
+    const map = MAPS[this.map].id, mode = MODES[this.mode].id; this.btn('quick', 280, 552, 440, 110, 'Quick play', () => a.net.send({ t: 'quick', map, mode }), { on: true, sub: 'Join a public room', size: 38 }); const host = a.state?.host === a.id && !a.open; this.btn('apply', 740, 552, 430, 110, host ? 'Change this room' : 'New private room', () => a.net.send(host ? { t: 'setup', map, mode } : { t: 'create', map, mode }), { sub: host ? 'You are the host' : 'Share the code', size: 34 });
+  }
+  keys(rows, y, len, done) { rows.forEach((r, j) => [...r].forEach((k, i) => this.btn('key:' + k, 280 + i * 89 + (j % 2 && r.length < 10 ? 40 : 0), y + j * 84, 80, 74, k, () => { if (this.entry.length < len) this.entry += k; }, { size: 36 }))); const b = y + rows.length * 84; this.btn('key:del', 280, b, 200, 74, 'Delete', () => { this.entry = this.entry.slice(0, -1); }); this.btn('key:ok', 960, b, 210, 74, 'OK', done, { on: true }); return b; }
+  p_rooms(c, a) {
+    if (this.entry === null) this.entry = ''; this.text('Type a room code. If nobody is using it, you open it.', 280, 116, 28, C.dim); c.fillStyle = '#0c2328'; c.fillRect(280, 146, 560, 86); this.text(this.entry || '····', 310, 190, 52, C.ok); if (a.code) this.btn('leave', 870, 146, 300, 86, 'Leave room', () => a.net.send({ t: 'create', map: a.mapId, mode: 'casual' }));
+    this.keys(['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'], 256, 8, () => { a.net.send({ t: 'join', code: this.entry, map: MAPS[this.map].id, mode: MODES[this.mode].id }); this.entry = ''; });
+  }
+  p_look(c, a) {
+    const p = a.profile; if (!p) return; if (this.entry !== null) { this.text('Your name: ' + (this.entry || '…'), 280, 160, 48, C.ok); const y = this.keys(['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'], 236, 12, () => { const n = cleanName(this.entry); if (n) a.net.send({ t: 'look', name: n }); this.entry = null; }); this.btn('key:space', 500, y, 440, 74, 'Space', () => { this.entry += ' '; }); return; }
+    this.text('Name', 280, 130, 30, C.dim); this.text(p.name, 390, 130, 44); this.btn('rename', 940, 98, 230, 66, 'Rename', () => { this.entry = ''; }); ['Red', 'Green', 'Blue'].forEach((n, j) => { const y = 190 + j * 104; this.text(n, 280, y + 40, 30, C.dim); for (let v = 0; v < 10; v++) { const rgb = [...p.rgb]; rgb[j] = v; this.btn(n + v, 390 + v * 78, y, 70, 80, p.rgb[j] === v ? '●' : '', () => a.net.send({ t: 'look', rgb }), { col: '#' + colorOf(rgb).toString(16).padStart(6, '0'), size: 34 }); } });
+    this.text('Wearing', 280, 520, 30, C.dim); ['hat', 'face', 'body'].forEach((s, i) => { const own = COSMETICS.filter(k => k.slot === s && p.own.includes(k.id)), cur = own.findIndex(k => k.id === p.wear[s]); this.btn('wear:' + s, 280 + i * 300, 546, 286, 110, own[cur]?.name || '', () => a.net.send({ t: 'look', wear: { [s]: own[(cur + 1) % own.length].id } }), { sub: `${s[0].toUpperCase() + s.slice(1)}: tap for next`, size: 28 }); }); 
+  }
+  p_shop(c, a) { const p = a.profile; if (!p) return; const list = COSMETICS.filter(k => k.cost); this.text('Collect cogs in the maps and win rounds to earn more.', 280, 112, 28, C.dim); list.forEach((k, i) => { const own = p.own.includes(k.id), on = p.wear[k.slot] === k.id; this.btn('buy:' + k.id, 280 + i % 3 * 300, 140 + Math.floor(i / 3) * 108, 286, 98, k.name, () => a.net.send(own ? { t: 'look', wear: { [k.slot]: on ? 'none_' + k.slot : k.id } } : { t: 'buy', id: k.id }), { on, sub: own ? on ? 'Wearing' : 'Owned: tap to wear' : `⚙ ${k.cost}`, size: 27 }); }); }
+  p_people(c, a) { const ps = a.state?.players || []; this.text('Name', 300, 112, 26, C.dim); this.text('Points', 640, 112, 26, C.dim); ps.forEach((p, i) => { const y = 136 + i * 56; this.text((p.id === a.state.host ? '★ ' : '') + p.name + (p.id === a.id ? ' (you)' : ''), 300, y + 25, 28, C.text, 'left', 320); this.text(p.score, 670, y + 25, 28); this.text(p.role === 'free' ? '' : p.role, 740, y + 25, 26, C.hi); if (p.id !== a.id) this.btn('mute:' + p.id, 900, y, 270, 50, a.voice.muted.has(p.id) ? 'Unmute' : 'Mute voice', () => a.voice.mute(p.id, !a.voice.muted.has(p.id)), { size: 25 }); }); }
+  p_settings(c, a) {
+    const s = a.settings, row = (i, n, v, fn, k) => { const y = 112 + i * 90; this.text(n, 280, y + 36, 32); this.btn('set:' + k, 700, y, 470, 74, v, () => { fn(); a.saveSettings(); }); }; const next = (l, v) => l[(l.indexOf(v) + 1) % l.length];
+    row(0, 'Turning', s.turn === 0 ? 'Smooth' : `Snap ${s.turn}°`, () => { s.turn = next([30, 45, 60, 0], s.turn); }, 'turn'); row(1, 'Comfort vignette', s.vignette ? 'On' : 'Off', () => { s.vignette = !s.vignette; }, 'vignette'); row(2, 'Microphone', a.voice.mic ? a.voice.micOn ? 'On' : 'Off' : 'Not allowed: tap to ask', () => a.voice.mic ? a.voice.setMic(!a.voice.micOn) : a.askMic(), 'mic'); row(3, 'Voice volume', `${Math.round(s.voice * 100)}%`, () => { s.voice = next([0, .25, .5, .75, 1, 1.5], s.voice); }, 'voice'); row(4, 'Sound volume', `${Math.round(s.sound * 100)}%`, () => { s.sound = next([0, .25, .5, .7, 1], s.sound); }, 'sound'); row(5, 'Stuck?', 'Back to the pavilion', () => a.respawn(), 'respawn');
+  }
+}

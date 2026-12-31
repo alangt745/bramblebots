@@ -1,0 +1,13 @@
+{
+  "name": "bramble-bots",
+  "version": "1.0.0",
+  "description": "Arm-powered multiplayer VR tag for Meta Quest",
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server/index.js",
+    "bake": "node tools/bake.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": { "ws": "^8.18.0" }
+}
