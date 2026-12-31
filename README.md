@@ -40,6 +40,24 @@ On a computer, open `https://your-address/?watch=CODE` for a smooth third-person
 
 Voice goes directly between headsets. If some players can't hear each other, their network blocks that: set `TURN_URL`, `TURN_USER` and `TURN_PASS` for a TURN relay service.
 
+## Staff
+
+| Rank | Code to set on the host | Name | Hammers | Unban | Every cosmetic, any room's map and mode |
+|---|---|---|---|---|---|
+| Owner | `OWNER_CODE` | ALAN | Yes | Yes | Yes |
+| Co-owner | `CO_OWNER_CODE` | BILLYBOB | Yes | Yes | Yes |
+| Admin | `ADMIN_CODE` | Their own | Yes | Yes | No |
+| Moderator | `MOD_CODE` | Their own | Yes | No | No |
+
+1. Set the codes you want as environment variables on the host. Each needs 10 or more letters and numbers, and all must be different. Never put them in these files.
+2. Each staff member opens `https://your-address/#staff=THEIRCODE` once on their own headset.
+
+Everyone with the same code has that rank. To remove someone, change the code and give the new one to the rest. `OWNER_NAME` and `CO_OWNER_NAME` change the two reserved names.
+
+**Hammers** start switched off. Turn one on in the menu under **Staff**, then swing it at a player. It only works on lower ranks, and switches off when you change rooms. The kick hammer removes a player from that room until the room closes. The ban hammer blocks them from the whole game until someone unbans them.
+
+Bans follow the player's browser on that headset, so clearing browser data gets round one. They are stored in the save file, so keep that on a permanent disk or they are lost when the host restarts.
+
 ## Changing things
 
 - Movement feel: `TUNING` in `public/shared/locomotion.js`

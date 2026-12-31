@@ -7,13 +7,13 @@ const pick = a => a[Math.floor(Math.random() * a.length)], shuffle = a => { for 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 export class Room {
-  constructor(code, { map, mode, open }, hooks) { this.code = code; this.open = open; this.hooks = hooks; this.players = new Map(); this.watchers = new Set(); this.blobs = new Map(); this.setup(map, mode); }
+  constructor(code, { map, mode, open }, hooks) { this.code = code; this.open = open; this.hooks = hooks; this.players = new Map(); this.watchers = new Set(); this.banned = new Set(); this.blobs = new Map(); this.setup(map, mode); }
   setup(map, mode) { this.map = getMap(map).id; this.mode = MODES.some(m => m.id === mode) ? mode : 'casual'; this.cogs = getMap(this.map).cogs.map(() => 0); this.stop('waiting'); this.maybeStart(); }
   get full() { return this.players.size >= MAX_PLAYERS; }
   live() { return [...this.players.values()]; }
   send(p, m) { p.send(JSON.stringify(m)); }
   all(m) { const s = JSON.stringify(m); for (const p of this.players.values()) p.send(s); for (const w of this.watchers) w.send(s); }
-  view(p) { return { id: p.id, name: p.name, rgb: p.rgb, wear: p.wear, role: p.role, team: p.team, hearts: p.hearts, score: p.score }; }
+  view(p) { return { id: p.id, name: p.name, rank: p.rank || 0, hammer: p.hammer || '', rgb: p.rgb, wear: p.wear, role: p.role, team: p.team, hearts: p.hearts, score: p.score }; }
   state() { return { t: 'state', phase: this.phase, mode: this.mode, map: this.map, ends: this.ends ? Math.max(0, this.ends - this.now()) : 0, host: this.host, note: this.note, players: this.live().map(p => this.view(p)) }; }
   sync() { this.all(this.state()); for (const p of this.players.values()) if (this.mode === 'hunt' && this.phase === 'play') this.send(p, { t: 'target', id: p.target || 0 }); }
   now() { return this.hooks.now(); }
@@ -79,6 +79,7 @@ export class Room {
   pose(p, dv, o) { const s = readPose(dv, o); s.at = this.now(); p.pose = s; p.trail.push(s); while (p.trail.length > 24) p.trail.shift(); }
   recent(p, secs = .5) { const t = this.now(); return p.trail.filter(s => t - s.at < secs); }
 
+  near(p, q, reach) { return this.recent(p).some(a => this.recent(q).some(b => [1, 2].some(h => bodyDist(a.parts[h].p, b.parts[0].p) < reach))); }
   // "My hand touched player X." True if any recent pair of positions agrees, allowing for lag.
   tag(p, id) {
     const q = this.players.get(id), t = this.now(); if (!q || q === p || this.phase !== 'play' || t < p.safeUntil) return false;

@@ -1,6 +1,6 @@
 // The Bramble Bot: a legless hovering garden robot. Each bot is one skinned mesh = one draw call.
 import * as T from '../vendor/three.js';
-import { colorOf, HEARTS } from '../shared/game.js';
+import { colorOf, RANKS, RANK_COLOR, HAMMER_REACH } from '../shared/game.js';
 const V = (x, y, z) => new T.Vector3(x, y, z), BONES = ['head', 'eyes', 'lamp', 'body', 'spin'];
 for (const s of ['L', 'R']) BONES.push(s + 'up', s + 'fore', s + 'hand', ...['t', 'i', 'm', 'r'].flatMap(f => [s + f + '1', s + f + '2']));
 const B = Object.fromEntries(BONES.map((n, i) => [n, i]));
@@ -41,6 +41,11 @@ function wear(p, id) {
   if (id === 'wings') for (const s of [-1, 1]) { p.put('body', ball(.17, 8, 5), 0xf7d9a8, { p: [s * .2, -.2, .17], s: [1, .75, .07], r: [0, s * .5, s * .35] }); p.put('body', ball(.11, 8, 5), 0xf2a541, { p: [s * .16, -.4, .17], s: [1, .8, .08], r: [0, s * .5, -s * .3] }); p.put('body', ball(.04, 6, 4), 0x8e6bd8, { p: [s * .24, -.2, .17], s: [1, 1, .5] }); }
   if (id === 'medal') { p.put('body', tube(.05, .05, .015, 10), 0xffc93c, { p: [.075, -.26, -.17], r: [Math.PI / 2, 0, 0], glow: .4 }); p.put('body', slab(.035, .07, .008), 0xf2618c, { p: [.075, -.2, -.15], r: [.2, 0, 0] }); }
 }
+function mallet(p, ban) { // oversized garden mallet held across the right palm
+  const y = -.034, x = -HAMMER_REACH, k = ban ? 1.25 : 1; p.put('Rhand', tube(.014, .017, .62, 7), ban ? 0x4a2f3a : 0xb98a5e, { p: [-.2, y, 0], r: [0, 0, Math.PI / 2] }); p.put('Rhand', ball(.026, 7, 5), 0xffd05c, { p: [.115, y, 0] });
+  p.put('Rhand', tube(.075 * k, .075 * k, .2 * k, 10), ban ? 0xc8324a : 0x2ea89b, { p: [x, y, 0], r: [Math.PI / 2, 0, 0] }); for (const s of [-1, 1]) p.put('Rhand', tube(.088 * k, .088 * k, .035, 10), ban ? 0x4a2f3a : 0xd6a066, { p: [x, y, s * .095 * k], r: [Math.PI / 2, 0, 0] });
+  if (ban) for (let i = 0; i < 6; i++) { const a = i * 1.047; p.put('Rhand', tube(.001, .018, .055, 5), 0xffb000, { p: [x + Math.cos(a) * .115, y + Math.sin(a) * .115, 0], r: [0, 0, a - Math.PI / 2], glow: .8 }); } else for (const s of [-1, 1]) p.put('Rhand', ball(.05, 6, 4), 0x57c46a, { p: [x - .085, y, s * .035], s: [.9, .25, .5], r: [0, s * .5, .4] });
+}
 function build(look, headless) {
   const p = new Parts(), main = look.main, pale = new T.Color(main).lerp(new T.Color(0xffffff), .55).getHex(), dark = 0x2b3345, rubber = 0x3a4458, glow = look.glow;
   if (!headless) {
@@ -60,6 +65,7 @@ function build(look, headless) {
     p.put(k + 'hand', ball(.052, 8, 6), rubber, { p: [0, 0, .012], s: [1, .5, 1.05] }); p.put(k + 'hand', ball(.038, 8, 5), pale, { p: [0, .016, .012], s: [1, .45, 1] }); p.put(k + 'hand', ball(.03, 6, 5), rubber, { p: [0, 0, .055] });
     for (const [f, r] of [['t', .015], ['i', .015], ['m', .0165], ['r', .015]]) { p.put(k + f + '1', new T.CapsuleGeometry(r, .026, 2, 6), rubber, { p: [0, 0, -.02], r: [Math.PI / 2, 0, 0] }); p.put(k + f + '2', new T.CapsuleGeometry(r * .92, .02, 2, 6), main, { p: [0, 0, -.018], r: [Math.PI / 2, 0, 0] }); }
   }
+  if (look.hammer) mallet(p, look.hammer === 'ban');
   return p.build();
 }
 function material(opts = {}) {
@@ -80,9 +86,9 @@ export class Avatar {
   }
   look(p) { // p: {name, rgb, wear, role, team, hearts}
     const main = p.team ? TEAM[p.team] : p.role === 'rusty' ? RUST : p.role === 'it' ? IT : colorOf(p.rgb), glow = p.role === 'rusty' ? 0xff5a1f : p.role === 'it' ? 0xff2e63 : 0x8ffcff;
-    const key = [main, glow, p.wear.hat, p.wear.face, p.wear.body, p.role === 'ghost'].join();
-    if (key !== this.key) { this.key = key; const g = build({ main, glow, wear: p.wear }, this.headless); if (this.mesh) { this.mesh.geometry.dispose(); this.mesh.geometry = g; } else { this.mesh = new T.SkinnedMesh(g, SOLID); this.mesh.bindMode = 'detached'; this.mesh.bind(this.skeleton, new T.Matrix4()); this.mesh.boundingSphere = new T.Sphere(V(), 1.6); if (this.headless) this.mesh.frustumCulled = false; this.scene.add(this.mesh); } this.mesh.material = p.role === 'ghost' ? GHOST : SOLID; }
-    const tk = [p.name, p.hearts, p.team, p.role, p.mark].join(); if (this.sprite && tk !== this.tk) { this.tk = tk; const c = this.cv.getContext('2d'); c.clearRect(0, 0, 384, 96); c.fillStyle = p.mark ? 'rgba(200,40,80,.88)' : 'rgba(20,34,48,.72)'; c.beginPath(); c.roundRect(8, 8, 368, 80, 30); c.fill(); c.fillStyle = '#fff6e0'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '700 44px system-ui,sans-serif'; const h = p.hearts ? ' ' + '♥'.repeat(p.hearts) : ''; c.fillText((p.mark ? '▼ ' : '') + p.name + h, 192, 50, 344); this.tex.needsUpdate = true; }
+    const key = [main, glow, p.wear.hat, p.wear.face, p.wear.body, p.role === 'ghost', p.hammer].join();
+    if (key !== this.key) { this.key = key; const g = build({ main, glow, wear: p.wear, hammer: p.hammer }, this.headless); if (this.mesh) { this.mesh.geometry.dispose(); this.mesh.geometry = g; } else { this.mesh = new T.SkinnedMesh(g, SOLID); this.mesh.bindMode = 'detached'; this.mesh.bind(this.skeleton, new T.Matrix4()); this.mesh.boundingSphere = new T.Sphere(V(), 1.6); if (this.headless) this.mesh.frustumCulled = false; this.scene.add(this.mesh); } this.mesh.material = p.role === 'ghost' ? GHOST : SOLID; }
+    const tk = [p.name, p.hearts, p.team, p.role, p.mark, p.rank].join(); if (this.sprite && tk !== this.tk) { this.tk = tk; const c = this.cv.getContext('2d'); c.clearRect(0, 0, 384, 96); c.fillStyle = p.mark ? 'rgba(200,40,80,.88)' : 'rgba(20,34,48,.72)'; c.beginPath(); c.roundRect(8, 8, 368, 80, 30); c.fill(); const gold = RANK_COLOR[p.rank || 0]; if (p.rank) { c.strokeStyle = gold; c.lineWidth = 6; c.stroke(); } c.fillStyle = gold; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '700 44px system-ui,sans-serif'; const h = p.hearts ? ' ' + '♥'.repeat(p.hearts) : ''; c.fillText((p.mark ? '▼ ' : '') + p.name + (p.rank ? ' · ' + RANKS[p.rank] : '') + h, 192, 50, 344); this.tex.needsUpdate = true; }
   }
   set(bone, p, q, s = ONE) { this.bones[B[bone]].matrixWorld.compose(p, q, s); }
   child(bone, parent, p, q, s = ONE) { this.bones[B[bone]].matrixWorld.multiplyMatrices(this.bones[B[parent]].matrixWorld, m1.compose(p, q, s)); }

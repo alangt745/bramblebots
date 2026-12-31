@@ -1,11 +1,14 @@
 import { POSE_BYTES, writePose, readPose } from '../shared/game.js';
 const KEY = 'bramble-key'; let fallback;
 function key() { try { let k = localStorage.getItem(KEY); if (!k) localStorage.setItem(KEY, k = crypto.randomUUID()); return k; } catch { return fallback ||= crypto.randomUUID?.() || String(Math.random()).repeat(3); } }
+// Opening the game once with #staff=CODE (or #owner=CODE) remembers the staff code on this headset.
+const OWNER = 'bramble-owner'; let owner = new URLSearchParams(location.hash.slice(1)).get('owner') || new URLSearchParams(location.hash.slice(1)).get('staff'); export const ownerSaved = !!owner;
+try { if (owner) { localStorage.setItem(OWNER, owner); history.replaceState(null, '', location.pathname + location.search); } else owner = localStorage.getItem(OWNER); } catch { }
 export class Net {
   constructor(on) { this.on = on; this.tracks = new Map(); this.offset = null; this.out = new DataView(new ArrayBuffer(POSE_BYTES)); this.last = 0; }
   connect(first) { // first: message to send once we're known
     this.first = first; const ws = this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`); ws.binaryType = 'arraybuffer';
-    ws.onopen = () => { if (first.t !== 'watch') this.send({ t: 'hello', key: key() }); this.send(first); };
+    ws.onopen = () => { if (first.t !== 'watch') this.send({ t: 'hello', key: key(), owner: owner || undefined }); this.send(first); };
     ws.onmessage = e => { if (typeof e.data === 'string') { const m = JSON.parse(e.data); if (m.t === 'joined') { this.tracks.clear(); if (this.first.t !== 'watch') this.first = { t: 'join', code: m.code }; } this.on(m); } else this.snapshot(new DataView(e.data)); };
     ws.onclose = () => { if (this.ws !== ws) return; this.on({ t: 'lost' }); setTimeout(() => this.connect(this.first), 1500); };
   }
