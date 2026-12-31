@@ -1,7 +1,7 @@
 // Bramble Bots server: serves the game, runs rooms, relays poses, introduces players for voice.
 import { createServer } from 'node:http'; import { readFile, writeFile, mkdir, rename } from 'node:fs/promises'; import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib'; import { randomInt, createHash, timingSafeEqual } from 'node:crypto'; import { extname, join, normalize, dirname } from 'node:path'; import { fileURLToPath } from 'node:url';
-import { WebSocketServer } from 'ws'; import { Room } from './room.js'; import { MODES, COSMETICS, POSE_BYTES, cleanName, cleanCode } from '../public/shared/game.js'; import { MAPS } from '../public/shared/maps.js';
+import { WebSocketServer } from 'ws'; import { Room } from './room.js'; import { DANCES, FUNNY, EMOTES, SCALE_MIN, SCALE_MAX, MODES, COSMETICS, POSE_BYTES, cleanName, cleanCode } from '../public/shared/game.js'; import { MAPS } from '../public/shared/maps.js';
 const here = dirname(fileURLToPath(import.meta.url)), PUB = join(here, '..', 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.bin': 'application/octet-stream', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain' };
 
@@ -26,7 +26,8 @@ export function startServer({ port = 8080, saves = process.env.SAVE_FILE || join
   });
   const rooms = new Map(), seq = { n: 0 }; let nextId = 1;
   const owned = p => p.rank >= 3 ? COSMETICS.map(c => c.id) : p.save.own;
-  const profileMsg = p => ({ t: 'profile', cogs: p.save.cogs, own: owned(p), rank: p.rank || 0, wear: p.wear, rgb: p.rgb, name: p.name });
+  const profileMsg = p => ({ t: 'profile', cogs: p.save.cogs, own: owned(p), rank: p.rank || 0, wear: p.wear, rgb: p.rgb, hand: p.hand || null, name: p.name });
+  const goodRgb = c => Array.isArray(c) && c.length === 3 && c.every(v => Number.isInteger(v) && v >= 0 && v <= 9);
   const hooks = { now: clock, seq, pay(p, n) { if (!p.save) return; p.save.cogs += n; dirty = true; p.send(JSON.stringify({ ...profileMsg(p), gain: n })); } };
   const newCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c; do c = Array.from({ length: 4 }, () => A[randomInt(A.length)]).join(''); while (rooms.has(c)); return c; };
   const open = (code, o) => { const r = new Room(code, o, hooks); rooms.set(code, r); return r; };
@@ -43,7 +44,7 @@ export function startServer({ port = 8080, saves = process.env.SAVE_FILE || join
     join: (p, m) => { const c = cleanCode(m.code); if (c.length < 3) return p.say({ t: 'error', msg: 'Codes have 3 to 8 letters' }); const r = rooms.get(c); enter(p, r || open(c, { map: m.map, mode: m.mode, open: false })); },
     leave: p => { exit(p); p.say({ t: 'home' }); },
     setup: (p, m) => { const r = p.room; if (!r) return; const map = validMap(m.map) ? m.map : r.map, mode = validMode(m.mode) ? m.mode : r.mode; if (map === r.map && mode === r.mode) return; if (r.open && !(p.rank >= 3)) return quick(p, map, mode); if (r.host !== p.id && !(p.rank >= 3)) return p.say({ t: 'error', msg: 'Only the host can change that' }); r.setup(map, mode); r.sync(); },
-    look: (p, m) => { if (m.name !== undefined) { const n = cleanName(m.name); if (n && plain(n) !== plain(p.name) && reserved(n)) p.say({ t: 'error', msg: 'That name is reserved' }); else p.name = p.save.name = n || p.name; } if (Array.isArray(m.rgb) && m.rgb.length === 3 && m.rgb.every(v => Number.isInteger(v) && v >= 0 && v <= 9)) p.rgb = p.save.rgb = m.rgb; if (m.wear) for (const s of ['hat', 'face', 'body']) if (typeof m.wear[s] === 'string' && COSMETICS.some(c => c.id === m.wear[s] && c.slot === s) && owned(p).includes(m.wear[s])) p.wear[s] = m.wear[s]; dirty = true; p.say(profileMsg(p)); p.room?.sync(); },
+    look: (p, m) => { if (m.name !== undefined) { const n = cleanName(m.name); const own = p.rank >= 3 && n === (p.rank === 4 ? ownerName : coName); if (n && !own && plain(n) !== plain(p.name) && reserved(n)) p.say({ t: 'error', msg: 'That name is reserved' }); else { p.name = p.save.name = n || p.name; if (p.rank >= 3) p.save.custom = p.name; } } if (p.rank === 4 && (m.hand === null || goodRgb(m.hand))) p.hand = p.save.hand = m.hand; if (Array.isArray(m.rgb) && m.rgb.length === 3 && m.rgb.every(v => Number.isInteger(v) && v >= 0 && v <= 9)) p.rgb = p.save.rgb = m.rgb; if (m.wear) for (const s of ['hat', 'face', 'body']) if (typeof m.wear[s] === 'string' && COSMETICS.some(c => c.id === m.wear[s] && c.slot === s) && owned(p).includes(m.wear[s])) p.wear[s] = m.wear[s]; dirty = true; p.say(profileMsg(p)); p.room?.sync(); },
     buy: (p, m) => { const c = COSMETICS.find(c => c.id === m.id); if (!c || owned(p).includes(c.id)) return; if (p.save.cogs < c.cost) return p.say({ t: 'error', msg: `You need ${c.cost - p.save.cogs} more cogs` }); p.save.cogs -= c.cost; p.save.own.push(c.id); p.wear[c.slot] = c.id; dirty = true; p.say({ ...profileMsg(p), bought: c.id }); p.room?.sync(); },
     tag: (p, m) => p.room?.tag(p, m.id), throw: (p, m) => p.room?.throwBlob(p, m), hit: (p, m) => p.room?.hit(p, m), cog: (p, m) => p.room?.cog(p, m.i),
     kick: (p, m) => { const q = p.room?.players.get(m.id); if (outranks(p, q)) kick(p, q); },
@@ -54,6 +55,9 @@ export function startServer({ port = 8080, saves = process.env.SAVE_FILE || join
       if (!ban) return kick(p, q); q.save.banned = { by: p.name, at: Date.now() }; dirty = true; for (const c of live) if (c.save === q.save) { exit(c); c.say({ t: 'banned', by: p.name }); } sendBans();
     },
     bans: p => { if (p.rank) p.say(banList()); },
+    // Developer menu: owner only. Size needs a private Free Roam room; dances and effects need Free Roam.
+    mods: (p, m) => { const r = p.room; if (p.rank !== 4 || !r) return; const free = r.mode === 'casual'; p.modded = r.sandbox && !!m.active; p.scale = r.sandbox && Number.isFinite(m.scale) ? Math.max(SCALE_MIN, Math.min(SCALE_MAX, m.scale)) : 1; p.anim = free && DANCES.includes(m.anim) ? m.anim : ''; p.funny = free && FUNNY.includes(m.funny) ? m.funny : ''; r.sync(); },
+    emote: (p, m) => { const r = p.room, t = clock(); if (p.rank !== 4 || !r || r.mode !== 'casual' || !EMOTES.includes(m.kind) || t < (p.emoteAt || 0)) return; p.emoteAt = t + .7; r.all({ t: 'fx', kind: 'emote', id: p.id, what: m.kind }); },
     unban: (p, m) => { if (!(p.rank >= 2)) return p.say({ t: 'error', msg: 'Only admins and owners can unban' }); const e = Object.entries(store).find(([k, s]) => s.banned && k.slice(0, 12) === m.id); if (!e) return; delete e[1].banned; dirty = true; for (const c of live) if (c.save === e[1]) { c.say({ t: 'unbanned' }); enter(c, open(newCode(), { map: 'grove', mode: 'casual', open: false })); } sendBans(); },
     rtc: (p, m) => { const q = p.room?.players.get(m.to); if (q) q.say({ t: 'rtc', from: p.id, d: m.d }); }
   };
@@ -69,7 +73,7 @@ export function startServer({ port = 8080, saves = process.env.SAVE_FILE || join
         if (m.t === 'hello' && !p.save) {
           const key = createHash('sha256').update(String(m.key || '')).digest('base64url'); if (String(m.key || '').length < 16) return p.say({ t: 'error', msg: 'Bad player key' });
           p.save = store[key] ||= { cogs: 50, own: ['none_hat', 'none_face', 'none_body'], wear: { hat: 'none_hat', face: 'none_face', body: 'none_body' }, rgb: [randomInt(10), randomInt(3, 10), randomInt(10)], name: 'BOT' + randomInt(100, 999) };
-          p.rank = rankOf(m.owner); if (p.rank >= 3) p.save.name = p.rank === 4 ? ownerName : coName; else if (reserved(p.save.name)) p.save.name = 'BOT' + randomInt(100, 999);
+          p.rank = rankOf(m.owner); p.hand = p.rank === 4 ? p.save.hand || null : null; if (p.rank >= 3) p.save.name = p.save.custom || (p.rank === 4 ? ownerName : coName); else if (reserved(p.save.name)) p.save.name = 'BOT' + randomInt(100, 999);
           if (m.owner && !p.rank) p.say({ t: 'error', msg: codes.length ? 'That staff code is not right' : 'No staff code is set on the server' });
           Object.assign(p, { name: p.save.name, rgb: p.save.rgb, wear: p.save.wear }); dirty = true; live.add(p); p.say({ t: 'welcome', id: p.id }); p.say(profileMsg(p)); if (p.save.banned) p.say({ t: 'banned', by: p.save.banned.by }); return;
         }

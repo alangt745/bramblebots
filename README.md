@@ -25,7 +25,7 @@ A `Dockerfile` is included for other hosts. Players' cogs and cosmetics are save
 | Move | Push your hands off the ground, walls and trees | Same |
 | Turn | Right stick | Turn your body |
 | Use the terminal | Poke it, or point and pull the trigger | Poke it, or point and pinch |
-| Open the tablet menu | B or Y | Hold thumb and middle finger together |
+| Open the tablet menu | B or Y (B only for the owner) | Hold thumb and middle finger together |
 | Throw sap (Sap Fight) | Hold grip, swing, let go | Make a fist, swing, open |
 
 ## Modes
@@ -57,6 +57,18 @@ Everyone with the same code has that rank. To remove someone, change the code an
 **Hammers** start switched off. Turn one on in the menu under **Staff**, then swing it at a player. It only works on lower ranks, and switches off when you change rooms. The kick hammer removes a player from that room until the room closes. The ban hammer blocks them from the whole game until someone unbans them.
 
 Bans follow the player's browser on that headset, so clearing browser data gets round one. They are stored in the save file, so keep that on a permanent disk or they are lost when the host restarts.
+
+## Developer menu (owner only)
+
+Press **Y** on the left controller. Point with the right hand and pull the trigger, or poke a button. Scroll with the right stick up and down.
+
+| Mods | Where they work |
+|---|---|
+| Speed, jumps, low gravity, fly, no clip, player scale, ESP, tracers, distance | Private rooms in Free Roam |
+| Funny animations, dances, confetti, sounds | Any room in Free Roam |
+| Colours, name, cosmetics, sky, environment, menu settings | Everywhere |
+
+The server checks `OWNER_CODE` and the room before accepting any change that others can see. Cogs can't be collected while movement mods or a changed size are on. Settings are saved on the headset, except movement mods, which always start off.
 
 ## Changing things
 

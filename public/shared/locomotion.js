@@ -15,6 +15,7 @@ export class ArmLocomotion {
     this.head = [0, 1.4, 0]; this.boost = 1; this.waterY = -Infinity;
     this.hands = [0, 1].map(() => ({ at: [0, 1, 0], want: [0, 1, 0], prevWant: [0, 1, 0], touching: false, normal: [0, 1, 0], mat: 'soil', active: false, wet: false }));
     this.history = []; this.events = []; this.airTime = 0;
+    this.mods = { speed: 1, jump: 1, gravity: 1 }; this.thrust = null; this.noclip = false; this.scale = 1; // developer menu only
   }
   teleport(p, yaw = this.yaw, headLocal = [0, 1.4, 0]) {
     this.yaw = yaw; this.vel = [0, 0, 0]; this.history.length = 0;
@@ -34,7 +35,7 @@ export class ArmLocomotion {
   step(dt, headLocal, handLocals) {
     this.events.length = 0;
     dt = Math.min(dt, 0.05); if (dt <= 0) return;
-    const T = this.tune, W = this.world, startPos = [...this.pos];
+    const T = this.scale === 1 ? this.tune : { ...this.tune, reach: this.tune.reach * this.scale, letGo: this.tune.letGo * this.scale }, neck = 0.12 * this.scale, W = this.world, startPos = [...this.pos];
 
     // 1. The head moved for real: stop it at walls by shifting the play area back.
     this.offset = this.turned(headLocal);
@@ -42,13 +43,14 @@ export class ArmLocomotion {
 
     // 2. Hands
     let push = [0, 0, 0], planted = 0, slipping = 0;
-    const shoulder = [this.head[0], this.head[1] - 0.12, this.head[2]];
+    const shoulder = [this.head[0], this.head[1] - neck, this.head[2]];
     this.hands.forEach((h, i) => {
       const local = handLocals[i];
       if (!local) { h.active = false; h.touching = false; return; }
       const want = this.toWorld(local), arm = [want[0] - shoulder[0], want[1] - shoulder[1], want[2] - shoulder[2]], L = len(arm);
       if (L > T.reach) for (let k = 0; k < 3; k++) want[k] = shoulder[k] + arm[k] * T.reach / L;
       h.prevWant = h.active ? h.want : want; h.want = want;
+      if (this.noclip) { h.at = want; h.active = true; h.touching = false; return; }
       if (!h.active) { // just started tracking: begin from the shoulder so a hand can't start inside a wall
         const f = W.sweep(shoulder, want, HAND_R); h.at = shoulder.map((v, k) => v + (want[k] - v) * f); h.active = true; h.touching = false;
       }
@@ -86,6 +88,7 @@ export class ArmLocomotion {
 
     // 3. Body
     let move;
+    if (this.thrust || this.noclip) { planted = 0; this.wasPlanted = false; for (const h of this.hands) h.touching = false; }
     if (planted) {
       move = push.map(v => v / planted);
       const slip = slipping / planted;
@@ -95,8 +98,8 @@ export class ArmLocomotion {
         this.vel[0] *= 1 - 0.1 * dt; this.vel[2] *= 1 - 0.1 * dt;
       }
     } else {
-      this.vel[1] -= T.gravity * dt;
-      this.swim(dt);
+      if (this.thrust || this.noclip) { const k = 1 - Math.exp(-6 * dt); for (let i = 0; i < 3; i++) this.vel[i] += ((this.thrust ? this.thrust[i] : 0) - this.vel[i]) * k; }
+      else { this.vel[1] -= T.gravity * this.mods.gravity * dt; this.swim(dt); }
       const s = len(this.vel), drag = Math.max(0, 1 - T.airDrag * dt); 
       for (let k = 0; k < 3; k++) this.vel[k] *= drag * (s > T.terminal ? T.terminal / s : 1);
       move = this.vel.map(v => v * dt);
@@ -123,7 +126,7 @@ export class ArmLocomotion {
         this.wasPlanted = false; const s = len(this.launch);
         if (s > T.launchMin) {
           const max = T.launchMax * this.boost, g = Math.min(T.launchGain * this.boost, max / s);
-          this.vel = this.launch.map(v => v * g); this.events.push({ type: 'launch', speed: s * g });
+          this.vel = this.launch.map((v, k) => v * g * (k === 1 ? v > 0 ? this.mods.jump : 1 : this.mods.speed)); this.events.push({ type: 'launch', speed: s * g });
         }
       }
     }
@@ -131,12 +134,13 @@ export class ArmLocomotion {
     // 5. Free hands follow the body
     this.hands.forEach((h, i) => {
       if (!h.active) return;
-      const want = this.toWorld(handLocals[i]), arm = want.map((v, k) => v - (this.head[k] - (k === 1 ? 0.12 : 0))), L = len(arm);
+      const want = this.toWorld(handLocals[i]), arm = want.map((v, k) => v - (this.head[k] - (k === 1 ? neck : 0))), L = len(arm);
       if (L > T.reach) for (let k = 0; k < 3; k++) want[k] -= arm[k] * (1 - T.reach / L);
+      if (this.noclip) { h.at = want; h.want = want; return; }
       if (!h.touching) { const f = W.sweep(h.at, want, HAND_R); h.at = h.at.map((v, k) => v + (want[k] - v) * f); }
       h.want = want;
       if (len(want.map((v, k) => v - h.at[k])) > T.letGo) { // hopelessly stuck behind something
-        const from = [this.head[0], this.head[1] - 0.12, this.head[2]], f = W.sweep(from, want, HAND_R);
+        const from = [this.head[0], this.head[1] - neck, this.head[2]], f = W.sweep(from, want, HAND_R);
         h.at = from.map((v, k) => v + (want[k] - v) * f); h.touching = false;
       }
     });
@@ -156,13 +160,14 @@ export class ArmLocomotion {
   }
   // Move head + body spheres in small steps and push them out of anything solid.
   moveHead(target, flying = false) {
-    const W = this.world, d = target.map((v, k) => v - this.head[k]), L = len(d), steps = Math.max(1, Math.min(40, Math.ceil(L / (HEAD_R * 0.45))));
+    if (this.noclip) { for (let k = 0; k < 3; k++) { this.pos[k] = target[k] - this.offset[k]; this.head[k] = target[k]; } return; }
+    const S = this.scale, W = this.world, d = target.map((v, k) => v - this.head[k]), L = len(d), steps = Math.max(1, Math.min(40, Math.ceil(L / (HEAD_R * S * 0.45))));
     const p = [...this.head], n = [0, 0, 0];
     for (let s = 0; s < steps; s++) {
       for (let k = 0; k < 3; k++) p[k] += d[k] / steps;
       for (let it = 0; it < 5; it++) {
         let fixed = false;
-        for (const [r, drop] of [[HEAD_R, 0], [BODY_R, BODY_DROP]]) {
+        for (const [r, drop] of [[HEAD_R * S, 0], [BODY_R * S, BODY_DROP * S]]) {
           const e = r - W.dist(p[0], p[1] - drop, p[2]);
           if (e > 0.0005) {
             const hit = W.hit, mat = hit === 'field' ? W.fieldMat(p[0], p[1] - drop, p[2]) : hit ? hit.mat : 'soil';

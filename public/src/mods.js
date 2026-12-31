@@ -1,0 +1,47 @@
+// Developer menu logic. Owner only. The server decides who the owner is; this file only asks.
+// Movement, size and see-through helpers also need a private Free Roam room, so they can never touch a real match.
+import * as T from '../vendor/three.js'; import { SCALE_MIN, SCALE_MAX } from '../shared/game.js';
+const KEY = 'bramble-mods', MOVE = ['speed', 'jump', 'superjump', 'lowgrav', 'fly', 'noclip'];
+const DEFAULTS = { speed: false, jump: false, superjump: false, lowgrav: false, fly: false, noclip: false, scale: 1, esp: false, tracers: false, distance: false, sky: '', env: '', funny: '', dance: '', place: 'hand', size: 1, theme: 'violet' };
+const M = new T.Matrix4(), Q = new T.Quaternion(), E = new T.Euler(), P = new T.Vector3(), S = new T.Vector3(), HIDE = new T.Matrix4().makeScale(0, 0, 0), rnd = (a, b) => a + Math.random() * (b - a);
+export const ENV = { fireflies: { col: 0xd8ff7a, size: .07, vy: 0, add: true }, snowfall: { col: 0xffffff, size: .05, vy: -.9 }, petals: { col: 0xff9ecb, size: .075, vy: -.55 }, embers: { col: 0xff8a3c, size: .05, vy: .7, add: true } };
+export class Mods {
+  constructor(scene, app, level, others) {
+    Object.assign(this, { scene, app, level, others }); this.prefs = { ...DEFAULTS }; try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); for (const k in DEFAULTS) if (typeof s[k] === typeof DEFAULTS[k]) this.prefs[k] = s[k]; } catch { } for (const k of MOVE) this.prefs[k] = false; // flying and friends always start off
+    this.scale = 1; this.sent = ''; this.sentAt = 0; this.boxes = new Map(); this.time = 0;
+    this.lineMat = new T.LineBasicMaterial({ color: 0xa66bff, depthTest: false, fog: false, transparent: true, opacity: .95 }); this.boxGeo = new T.EdgesGeometry(new T.BoxGeometry(.56, 1, .56));
+    this.trace = new T.LineSegments(new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(new Float32Array(60), 3)), new T.LineBasicMaterial({ color: 0x4fc3ff, depthTest: false, fog: false, transparent: true, opacity: .8 })); this.trace.frustumCulled = false; this.trace.renderOrder = 11; this.trace.visible = false; scene.add(this.trace);
+    const cv = document.createElement('canvas'); cv.width = cv.height = 32; const x = cv.getContext('2d'), g = x.createRadialGradient(16, 16, 1, 16, 16, 15); g.addColorStop(0, '#fff'); g.addColorStop(.45, '#fff'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 32, 32);
+    this.air = new T.Points(new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(new Float32Array(240 * 3), 3)), new T.PointsMaterial({ map: new T.CanvasTexture(cv), transparent: true, depthWrite: false, fog: false, size: .06 })); this.air.frustumCulled = false; this.air.visible = false; scene.add(this.air);
+    this.bits = []; this.paper = new T.InstancedMesh(new T.PlaneGeometry(.045, .028), new T.MeshBasicMaterial({ side: T.DoubleSide }), 180); this.paper.frustumCulled = false; this.paper.visible = false; const cols = [0xa66bff, 0x4fc3ff, 0xff7f5c, 0xffd05c, 0x8fd468, 0xff6fb5].map(c => new T.Color(c)); for (let i = 0; i < 180; i++) { this.paper.setMatrixAt(i, HIDE); this.paper.setColorAt(i, cols[i % 6]); } scene.add(this.paper);
+  }
+  get owner() { return this.app.profile?.rank === 4; }
+  get free() { return this.owner && this.app.state?.mode === 'casual'; }
+  get sandbox() { return this.owner && !!this.app.state?.sandbox; }
+  get active() { return this.sandbox && (MOVE.some(k => this.prefs[k]) || this.prefs.scale !== 1); }
+  save() { try { localStorage.setItem(KEY, JSON.stringify(this.prefs)); } catch { } }
+  set(k, v) { this.prefs[k] = v; if (k === 'jump' && v) this.prefs.superjump = false; if (k === 'superjump' && v) this.prefs.jump = false; this.save(); }
+  reset() { this.prefs = { ...DEFAULTS }; this.save(); }
+  send(m) { this.app.net.send(m); }
+  // before each movement step
+  drive(loco, headLocal, aim, respawn) {
+    const p = this.prefs, on = this.sandbox, now = performance.now() / 1000; loco.mods.speed = on && p.speed ? 1.7 : 1; loco.mods.jump = !on ? 1 : p.superjump ? 2.3 : p.jump ? 1.45 : 1; loco.mods.gravity = on && p.lowgrav ? .35 : 1;
+    const clip = on && p.noclip; if (loco.noclip && !clip) { const h = loco.head, w = loco.world; loco.noclip = false; if (w.dist(...h) < .18 * this.scale || w.dist(h[0], h[1] - .36 * this.scale, h[2]) < .18 * this.scale) respawn(); } loco.noclip = clip; // never switch solidity back on inside a wall
+    loco.thrust = on && (p.fly || p.noclip) && aim ? aim.multiplyScalar(p.speed ? 14 : 8).toArray() : null;
+    const want = on ? Math.max(SCALE_MIN, Math.min(SCALE_MAX, p.scale)) : 1; if (want !== this.scale || loco.scale !== want) { this.scale = loco.scale = want; const o = loco.turned(headLocal.map(v => v * want)); loco.pos = loco.head.map((v, k) => v - o[k]); for (const h of loco.hands) { h.active = false; h.touching = false; } loco.history.length = 0; }
+    this.level.setScale(this.scale);
+    const me = this.app.state?.players.find(q => q.id === this.app.id); if (this.owner && me && now - this.sentAt > .25) { // keep the room's copy in step, including after a map or mode change
+      const m = { scale: want, anim: this.free ? p.dance : '', funny: this.free ? p.funny : '', active: this.active }, key = JSON.stringify(m); if (key !== this.sent || Math.abs(me.scale - m.scale) > .001 || me.anim !== m.anim || me.funny !== m.funny) { this.sent = key; this.sentAt = now; this.send({ t: 'mods', ...m }); } }
+  }
+  emote(what, head, at) { if (what === 'confetti') { this.confetti(head); this.app.sound.play('pop', at); } else this.app.sound.play(what, at); }
+  confetti(h) { for (let i = 0; i < 90; i++) { if (this.bits.length >= 180) this.bits.shift(); const a = Math.random() * 6.283, r = rnd(.4, 2); this.bits.push({ p: [h.x, h.y + .25, h.z], v: [Math.cos(a) * r, rnd(1.8, 4.2), Math.sin(a) * r], r: rnd(0, 6), w: rnd(4, 11), life: rnd(2, 3.6) }); } this.paper.visible = true; }
+  label(id) { let b = this.boxes.get(id); if (b) return b; const box = new T.LineSegments(this.boxGeo, this.lineMat), cv = document.createElement('canvas'); cv.width = 160; cv.height = 56; const tex = new T.CanvasTexture(cv), tag = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, fog: false, transparent: true })); tag.scale.set(.34, .119, 1); box.renderOrder = 11; tag.renderOrder = 12; this.scene.add(box, tag); b = { box, tag, tex, c: cv.getContext('2d'), last: '' }; this.boxes.set(id, b); return b; }
+  visuals(dt, head, hand) {
+    const p = this.prefs, on = this.sandbox; this.time += dt; if (this.level.skyName !== (this.owner ? p.sky : '')) this.level.setSky(this.owner ? p.sky : '');
+    for (const [id, b] of this.boxes) if (!this.others.has(id)) { this.scene.remove(b.box, b.tag); b.tex.dispose(); b.tag.material.dispose(); this.boxes.delete(id); }
+    let n = 0; const tp = this.trace.geometry.attributes.position; for (const [id, a] of this.others) { const need = on && a.seen; if (!need && !this.boxes.has(id)) continue; const b = this.label(id), s = a.s || 1; b.box.visible = need && p.esp; b.tag.visible = need && p.distance; if (!need) continue; b.box.position.set(a.head.x, a.head.y - .24 * s, a.head.z); b.box.scale.setScalar(s); if (p.distance) { const d = head.distanceTo(a.head), t = d < 10 ? d.toFixed(1) + ' m' : Math.round(d) + ' m', k = Math.max(1, d / 5); b.tag.position.set(a.head.x, a.head.y - .95 * s, a.head.z); b.tag.scale.set(.34 * k, .119 * k, 1); if (t !== b.last) { b.last = t; const c = b.c; c.clearRect(0, 0, 160, 56); c.fillStyle = 'rgba(14,10,34,.85)'; c.beginPath(); c.roundRect(2, 2, 156, 52, 22); c.fill(); c.fillStyle = '#9fdcff'; c.font = '700 34px system-ui,sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, 80, 30); b.tex.needsUpdate = true; } } if (p.tracers && n < 10) { tp.setXYZ(n * 2, hand.x, hand.y, hand.z); tp.setXYZ(n * 2 + 1, a.head.x, a.head.y - .25 * s, a.head.z); n++; } }
+    this.trace.visible = n > 0; if (n) { this.trace.geometry.setDrawRange(0, n * 2); tp.needsUpdate = true; }
+    const env = this.owner && ENV[p.env]; this.air.visible = !!env; if (env) { const q = this.air.geometry.attributes.position, a = q.array, R = 8, wrap = (v, c, r) => v < c - r ? v + 2 * r : v > c + r ? v - 2 * r : v; if (this.envName !== p.env) { this.envName = p.env; const m = this.air.material; m.color.set(env.col); m.size = env.size; m.blending = env.add ? T.AdditiveBlending : T.NormalBlending; m.needsUpdate = true; for (let i = 0; i < 240; i++) { a[i * 3] = head.x + rnd(-R, R); a[i * 3 + 1] = head.y + rnd(-4, 4); a[i * 3 + 2] = head.z + rnd(-R, R); } } for (let i = 0; i < 240; i++) { const j = i * 3, t = this.time * .7 + i; a[j] = wrap(a[j] + Math.sin(t) * .3 * dt, head.x, R); a[j + 1] = wrap(a[j + 1] + (env.vy * (.7 + i % 5 * .15) + Math.sin(t * 1.7) * .15) * dt, head.y, 4); a[j + 2] = wrap(a[j + 2] + Math.cos(t * .8) * .3 * dt, head.z, R); } q.needsUpdate = true; } else this.envName = '';
+    if (this.paper.visible) { this.bits = this.bits.filter(b => (b.life -= dt) > 0); for (let i = 0; i < 180; i++) { const b = this.bits[i]; if (!b) { this.paper.setMatrixAt(i, HIDE); continue; } const d = Math.exp(-1.8 * dt); b.v[0] *= d; b.v[2] *= d; b.v[1] = Math.max(-.9, b.v[1] - 5 * dt); for (let k = 0; k < 3; k++) b.p[k] += b.v[k] * dt; b.r += b.w * dt; this.paper.setMatrixAt(i, M.compose(P.set(...b.p), Q.setFromEuler(E.set(b.r, b.r * .7, i)), S.setScalar(Math.min(1, b.life * 2)))); } this.paper.instanceMatrix.needsUpdate = true; if (!this.bits.length) this.paper.visible = false; }
+  }
+}

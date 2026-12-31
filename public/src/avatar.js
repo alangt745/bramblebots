@@ -47,7 +47,7 @@ function mallet(p, ban) { // oversized garden mallet held across the right palm
   if (ban) for (let i = 0; i < 6; i++) { const a = i * 1.047; p.put('Rhand', tube(.001, .018, .055, 5), 0xffb000, { p: [x + Math.cos(a) * .115, y + Math.sin(a) * .115, 0], r: [0, 0, a - Math.PI / 2], glow: .8 }); } else for (const s of [-1, 1]) p.put('Rhand', ball(.05, 6, 4), 0x57c46a, { p: [x - .085, y, s * .035], s: [.9, .25, .5], r: [0, s * .5, .4] });
 }
 function build(look, headless) {
-  const p = new Parts(), main = look.main, pale = new T.Color(main).lerp(new T.Color(0xffffff), .55).getHex(), dark = 0x2b3345, rubber = 0x3a4458, glow = look.glow;
+  const p = new Parts(), main = look.main, pale = new T.Color(main).lerp(new T.Color(0xffffff), .55).getHex(), dark = 0x2b3345, rubber = 0x3a4458, palm = look.hand ?? 0x3a4458, glow = look.glow;
   if (!headless) {
     p.put('head', ball(.158, 12, 8), main, { s: [1.04, .92, 1] }); p.put('head', ball(.15, 12, 7), dark, { p: [0, .008, -.035], s: [.98, .62, .92] }); // glass visor
     for (const s of [-1, 1]) { p.put('eyes', ball(.026, 8, 6), glow, { p: [s * .056, 0, 0], s: [.85, 1.25, .4], glow: 1 }); p.put('head', tube(.045, .05, .035, 8), pale, { p: [s * .165, .0, .01], r: [0, 0, Math.PI / 2] }); }
@@ -62,8 +62,8 @@ function build(look, headless) {
   for (const [k, s] of [['L', 1], ['R', -1]]) { // s: thumb side
     p.put(k + 'up', tube(.03, .036, .9, 7), rubber, { p: [0, 0, -.5], r: [Math.PI / 2, 0, 0] }); p.put(k + 'up', tube(.045, .045, .16, 7), main, { p: [0, 0, -.42], r: [Math.PI / 2, 0, 0] });
     p.put(k + 'fore', ball(.046, 8, 6), pale, { s: [1, 1, .14] }); p.put(k + 'fore', tube(.04, .058, .72, 7), main, { p: [0, 0, -.52], r: [Math.PI / 2, 0, 0] }); p.put(k + 'fore', tube(.062, .062, .06, 7), pale, { p: [0, 0, -.8], r: [Math.PI / 2, 0, 0] });
-    p.put(k + 'hand', ball(.052, 8, 6), rubber, { p: [0, 0, .012], s: [1, .5, 1.05] }); p.put(k + 'hand', ball(.038, 8, 5), pale, { p: [0, .016, .012], s: [1, .45, 1] }); p.put(k + 'hand', ball(.03, 6, 5), rubber, { p: [0, 0, .055] });
-    for (const [f, r] of [['t', .015], ['i', .015], ['m', .0165], ['r', .015]]) { p.put(k + f + '1', new T.CapsuleGeometry(r, .026, 2, 6), rubber, { p: [0, 0, -.02], r: [Math.PI / 2, 0, 0] }); p.put(k + f + '2', new T.CapsuleGeometry(r * .92, .02, 2, 6), main, { p: [0, 0, -.018], r: [Math.PI / 2, 0, 0] }); }
+    p.put(k + 'hand', ball(.052, 8, 6), palm, { p: [0, 0, .012], s: [1, .5, 1.05] }); p.put(k + 'hand', ball(.038, 8, 5), pale, { p: [0, .016, .012], s: [1, .45, 1] }); p.put(k + 'hand', ball(.03, 6, 5), palm, { p: [0, 0, .055] });
+    for (const [f, r] of [['t', .015], ['i', .015], ['m', .0165], ['r', .015]]) { p.put(k + f + '1', new T.CapsuleGeometry(r, .026, 2, 6), palm, { p: [0, 0, -.02], r: [Math.PI / 2, 0, 0] }); p.put(k + f + '2', new T.CapsuleGeometry(r * .92, .02, 2, 6), look.hand ?? main, { p: [0, 0, -.018], r: [Math.PI / 2, 0, 0] }); }
   }
   if (look.hammer) mallet(p, look.hammer === 'ban');
   return p.build();
@@ -77,36 +77,45 @@ const SOLID = material(), GHOST = material({ transparent: true, opacity: .32, de
 const FINGERS = { t: [.042, -.004, .018, .95], i: [.03, 0, -.038, .1], m: [0, 0, -.045, 0], r: [-.03, 0, -.038, -.1] };
 const q1 = new T.Quaternion(), q2 = new T.Quaternion(), v1 = V(), v2 = V(), v3 = V(), v4 = V(), m1 = new T.Matrix4(), ONE = V(1, 1, 1), UP = V(0, 1, 0), eul = new T.Euler();
 
+function dance(kind, t) { // hands: [x, y, z, pitch] from the head in body space
+  const a = Math.sin(t * 6), b = Math.cos(t * 6), up = v => Math.max(0, v), st = Math.floor(t * 4) % 4;
+  if (kind === 'wave') return { yaw: 0, bob: 0, tilt: a * .06, l: [-.34, -.62, -.12, -.6], r: [.42 + a * .16, .3, -.12, 1.4] };
+  if (kind === 'groove') return { yaw: Math.sin(t * 3) * .35, bob: Math.abs(a) * .06, tilt: a * .18, l: [-.4, -.35 + a * .25, -.3, .3], r: [.4, -.35 - a * .25, -.3, .3] };
+  if (kind === 'robot') return { yaw: [0, .5, 0, -.5][st], bob: [0, .03, 0, .03][st], tilt: 0, l: [-.45, st < 2 ? -.1 : -.55, -.25, st < 2 ? 1.5 : -1.5], r: [.45, st < 2 ? -.55 : -.1, -.25, st < 2 ? -1.5 : 1.5] };
+  if (kind === 'disco') { const p = Math.floor(t * 2.4) % 2; return { yaw: 0, bob: up(b) * .05, tilt: p ? .16 : -.16, l: p ? [-.55, .32, -.15, 1.1] : [-.2, -.5, -.22, 0], r: p ? [.2, -.5, -.22, 0] : [.55, .32, -.15, 1.1] }; }
+  return { yaw: t * 8, bob: .04, tilt: .05, l: [-.8, -.18, 0, 0], r: [.8, -.18, 0, 0] };
+}
 export class Avatar {
   constructor(scene, { headless = false, tag = true } = {}) {
     this.scene = scene; this.headless = headless; this.bones = BONES.map(() => { const b = new T.Bone(); b.matrixAutoUpdate = false; b.matrixWorldAutoUpdate = false; return b; });
-    this.skeleton = new T.Skeleton(this.bones, BONES.map(() => new T.Matrix4())); this.mesh = null; this.yaw = null; this.talk = 0; this.blink = 2; this.key = ''; this.visible = true; this.head = V(); this.t = Math.random() * 9;
+    this.skeleton = new T.Skeleton(this.bones, BONES.map(() => new T.Matrix4())); this.mesh = null; this.yaw = null; this.talk = 0; this.blink = 2; this.key = ''; this.visible = true; this.head = V(); this.t = Math.random() * 9; this.s = 1; this.sv = V(1, 1, 1); this.hv = V(1, 1, 1); this.bv = V(1, 1, 1);
     if (tag) { this.cv = document.createElement('canvas'); this.cv.width = 384; this.cv.height = 96; this.tex = new T.CanvasTexture(this.cv); this.tex.colorSpace = T.SRGBColorSpace; this.sprite = new T.Sprite(new T.SpriteMaterial({ map: this.tex, transparent: true, depthWrite: false })); this.sprite.scale.set(.6, .15, 1); scene.add(this.sprite); }
     const s = new T.Mesh(new T.CircleGeometry(.24, 14), new T.MeshBasicMaterial({ color: 0x0b1020, transparent: true, opacity: .33, depthWrite: false })); s.rotation.x = -Math.PI / 2; this.shadow = s; scene.add(s);
   }
   look(p) { // p: {name, rgb, wear, role, team, hearts}
     const main = p.team ? TEAM[p.team] : p.role === 'rusty' ? RUST : p.role === 'it' ? IT : colorOf(p.rgb), glow = p.role === 'rusty' ? 0xff5a1f : p.role === 'it' ? 0xff2e63 : 0x8ffcff;
-    const key = [main, glow, p.wear.hat, p.wear.face, p.wear.body, p.role === 'ghost', p.hammer].join();
-    if (key !== this.key) { this.key = key; const g = build({ main, glow, wear: p.wear, hammer: p.hammer }, this.headless); if (this.mesh) { this.mesh.geometry.dispose(); this.mesh.geometry = g; } else { this.mesh = new T.SkinnedMesh(g, SOLID); this.mesh.bindMode = 'detached'; this.mesh.bind(this.skeleton, new T.Matrix4()); this.mesh.boundingSphere = new T.Sphere(V(), 1.6); if (this.headless) this.mesh.frustumCulled = false; this.scene.add(this.mesh); } this.mesh.material = p.role === 'ghost' ? GHOST : SOLID; }
+    const key = [main, glow, p.wear.hat, p.wear.face, p.wear.body, p.role === 'ghost', p.hammer, p.hand].join(); this.s = p.scale || 1; this.anim = p.anim || ''; this.funny = p.funny || '';
+    if (key !== this.key) { this.key = key; const g = build({ main, glow, wear: p.wear, hammer: p.hammer, hand: p.hand && colorOf(p.hand) }, this.headless); if (this.mesh) { this.mesh.geometry.dispose(); this.mesh.geometry = g; } else { this.mesh = new T.SkinnedMesh(g, SOLID); this.mesh.bindMode = 'detached'; this.mesh.bind(this.skeleton, new T.Matrix4()); this.mesh.boundingSphere = new T.Sphere(V(), 1.6); if (this.headless) this.mesh.frustumCulled = false; this.scene.add(this.mesh); } this.mesh.material = p.role === 'ghost' ? GHOST : SOLID; }
     const tk = [p.name, p.hearts, p.team, p.role, p.mark, p.rank].join(); if (this.sprite && tk !== this.tk) { this.tk = tk; const c = this.cv.getContext('2d'); c.clearRect(0, 0, 384, 96); c.fillStyle = p.mark ? 'rgba(200,40,80,.88)' : 'rgba(20,34,48,.72)'; c.beginPath(); c.roundRect(8, 8, 368, 80, 30); c.fill(); const gold = RANK_COLOR[p.rank || 0]; if (p.rank) { c.strokeStyle = gold; c.lineWidth = 6; c.stroke(); } c.fillStyle = gold; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '700 44px system-ui,sans-serif'; const h = p.hearts ? ' ' + '♥'.repeat(p.hearts) : ''; c.fillText((p.mark ? '▼ ' : '') + p.name + (p.rank ? ' · ' + RANKS[p.rank] : '') + h, 192, 50, 344); this.tex.needsUpdate = true; }
   }
   set(bone, p, q, s = ONE) { this.bones[B[bone]].matrixWorld.compose(p, q, s); }
   child(bone, parent, p, q, s = ONE) { this.bones[B[bone]].matrixWorld.multiplyMatrices(this.bones[B[parent]].matrixWorld, m1.compose(p, q, s)); }
   pose(pose, dt, vel = null) {
-    if (!this.mesh) return; this.t += dt; const [H, L, R] = pose.parts, hq = q1.set(...H.q).normalize().clone(), hp = this.head.set(...H.p); this.set('head', hp, hq); this.mesh.boundingSphere.center.copy(hp);
+    if (!this.mesh) return; this.t += dt; const [H, L, R] = pose.parts, hq = q1.set(...H.q).normalize().clone(), hp = this.head.set(...H.p).clone(), S = this.s, D = this.anim && dance(this.anim, this.t), fun = this.funny, w = Math.sin(this.t * 7); this.sv.setScalar(S); this.hv.setScalar(S * (fun === 'bighead' ? 1.9 : 1)); this.bv.setScalar(S); if (fun === 'jelly') { this.bv.set(S * (1 + w * .22), S * (1 - w * .16), S * (1 + w * .22)); this.hv.set(S * (1 - w * .14), S * (1 + w * .2), S * (1 - w * .14)); }
+    if (D) { hp.y += D.bob * S; hq.premultiply(q2.setFromAxisAngle(UP, D.yaw)); } if (fun === 'spinhead') hq.multiply(q2.setFromAxisAngle(UP, this.t * 9)); if (fun === 'wobble') hq.multiply(q2.setFromEuler(eul.set(0, 0, w * .55, 'XYZ'))); this.set('head', hp, hq, this.hv); this.mesh.boundingSphere.center.copy(hp);
     this.blink -= dt; if (this.blink < -.12) this.blink = 1.5 + Math.random() * 4; this.child('eyes', 'head', v1.set(0, .012, -.172), q2.identity(), v2.set(1, this.blink < 0 ? .1 : 1, 1)); const k = 1 + this.talk * 2.2; this.child('lamp', 'head', v1.set(.165, .06, .01), q2.identity(), v2.set(k, k, k)); this.child('spin', 'head', v1.set(0, 0, 0), q2.setFromAxisAngle(UP, this.t * 7));
-    const f = v1.set(0, 0, -1).applyQuaternion(hq); if (Math.abs(f.y) < .93) { const y = Math.atan2(-f.x, -f.z); if (this.yaw === null) this.yaw = y; let d = ((y - this.yaw + Math.PI) % 6.2832 + 6.2832) % 6.2832 - Math.PI; this.yaw += d * Math.min(1, dt * (Math.abs(d) > .8 ? 12 : 5)); }
-    const bq = new T.Quaternion().setFromAxisAngle(UP, this.yaw || 0); if (vel) { v1.set(...vel).applyQuaternion(q2.copy(bq).invert()); bq.multiply(q2.setFromEuler(eul.set(T.MathUtils.clamp(-v1.z * -.05, -.45, .45), 0, T.MathUtils.clamp(-v1.x * .05, -.4, .4)))); }
-    const bp = v2.copy(hp); bp.y += Math.sin(this.t * 2) * .006; this.set('body', bp, bq); const base = bp.clone();
+    const f = v1.set(0, 0, -1).applyQuaternion(q2.set(...H.q).normalize()); if (Math.abs(f.y) < .93) { const y = Math.atan2(-f.x, -f.z); if (this.yaw === null) this.yaw = y; let d = ((y - this.yaw + Math.PI) % 6.2832 + 6.2832) % 6.2832 - Math.PI; this.yaw += d * Math.min(1, dt * (Math.abs(d) > .8 ? 12 : 5)); }
+    const bq = new T.Quaternion().setFromAxisAngle(UP, (this.yaw || 0) + (D ? D.yaw : 0)); if (D || fun === 'wobble') bq.multiply(q2.setFromEuler(eul.set(0, 0, D ? D.tilt : -w * .35, 'XYZ'))); else if (vel) { v1.set(...vel).applyQuaternion(q2.copy(bq).invert()); bq.multiply(q2.setFromEuler(eul.set(T.MathUtils.clamp(-v1.z * -.05, -.45, .45), 0, T.MathUtils.clamp(-v1.x * .05, -.4, .4)))); }
+    const bp = v2.copy(hp); bp.y += Math.sin(this.t * 2) * .006; this.set('body', bp, bq, this.bv); const base = bp.clone();
     for (const [n, part, s, o] of [['L', L, -1, 0], ['R', R, 1, 3]]) {
-      const hand = v3.set(...part.p).clone(), q = new T.Quaternion(...part.q).normalize(); this.set(n + 'hand', hand, q);
-      const sh = v1.set(s * .2, -.2, 0).applyQuaternion(bq).add(base).clone(), wrist = v2.set(0, 0, .06).applyQuaternion(q).add(hand).clone(), d = Math.max(.05, sh.distanceTo(wrist)), l = Math.max(.33, d * .505), dir = wrist.clone().sub(sh).divideScalar(d);
+      let hand = v3.set(...part.p).clone(), q = new T.Quaternion(...part.q).normalize(); if (D) { const a = n === 'L' ? D.l : D.r; hand = V(a[0], a[1], a[2]).multiplyScalar(S).applyQuaternion(bq).add(base); q = bq.clone().multiply(q2.setFromEuler(eul.set(a[3], 0, 0, 'XYZ'))); } this.set(n + 'hand', hand, q, this.sv);
+      const sh = v1.set(s * .2 * S, -.2 * S, 0).applyQuaternion(bq).add(base).clone(), wrist = v2.set(0, 0, .06 * S).applyQuaternion(q).add(hand).clone(), d = Math.max(.05, sh.distanceTo(wrist)), l = Math.max(.33 * S, d * .505), dir = wrist.clone().sub(sh).divideScalar(d);
       const pole = v4.set(s * .7, -1, .45).applyQuaternion(bq); pole.addScaledVector(dir, -pole.dot(dir)); if (pole.lengthSq() < 1e-4) pole.set(0, 0, 1); pole.normalize();
       const el = sh.clone().addScaledVector(dir, d / 2).addScaledVector(pole, Math.sqrt(Math.max(0, l * l - d * d / 4)));
-      const aim = (a, b, bone) => { const len = a.distanceTo(b); this.set(bone, a, q2.setFromUnitVectors(v1.set(0, 0, -1), v2.copy(b).sub(a).divideScalar(len || 1)), v1.set(1, 1, len)); }; aim(sh, el, n + 'up'); aim(el, wrist, n + 'fore');
+      const aim = (a, b, bone) => { const len = a.distanceTo(b); this.set(bone, a, q2.setFromUnitVectors(v1.set(0, 0, -1), v2.copy(b).sub(a).divideScalar(len || 1)), v1.set(S, S, len)); }; aim(sh, el, n + 'up'); aim(el, wrist, n + 'fore');
       const c = pose.curl; for (const f in FINGERS) { const [x, y, z, sp] = FINGERS[f], t = f === 't', cu = c[o + (t ? 0 : f === 'i' ? 1 : 2)], th = n === 'L' ? 1 : -1; this.child(n + f + '1', n + 'hand', v1.set(x * th, y, z), q2.setFromEuler(eul.set(t ? -cu * .5 : -cu * 1.25, t ? -th * (sp - cu * .75) : -th * sp, 0, 'YXZ'))); this.child(n + f + '2', n + f + '1', v1.set(0, 0, -.042), q2.setFromEuler(eul.set(-.12 - cu * (t ? .7 : 1.45), 0, 0))); }
     }
-    if (this.sprite) this.sprite.position.set(hp.x, hp.y + .46, hp.z);
+    if (this.sprite) this.sprite.position.set(hp.x, hp.y + (.46 + (fun === 'bighead' ? .16 : 0)) * S, hp.z);
   }
   ground(y) { const h = this.head.y - y; this.shadow.visible = this.visible && h < 6; this.shadow.position.set(this.head.x, y + .015, this.head.z); const s = 1 + h * .1; this.shadow.scale.set(s, s, s); this.shadow.material.opacity = .36 * Math.max(0, 1 - h / 6); }
   show(v) { this.visible = v; if (this.mesh) this.mesh.visible = v; if (this.sprite) this.sprite.visible = v; this.shadow.visible = v && this.shadow.visible; }

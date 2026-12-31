@@ -13,6 +13,7 @@ export const COSMETICS = [
   { id: 'none_body', slot: 'body', name: 'Bare pod', cost: 0 }, { id: 'scarf', slot: 'body', name: 'Leaf scarf', cost: 70 }, { id: 'can', slot: 'body', name: 'Watering can', cost: 130 }, { id: 'wings', slot: 'body', name: 'Moth wings', cost: 220 }, { id: 'medal', slot: 'body', name: 'Sun medal', cost: 180 }
 ];
 export const RANKS = ['', 'MOD', 'ADMIN', 'CO-OWNER', 'OWNER'], RANK_COLOR = ['#fff3d9', '#8fd468', '#ff9d7a', '#8ffcff', '#ffd05c'], HAMMER_REACH = 0.52;
+export const DANCES = ['wave', 'groove', 'robot', 'disco', 'spin'], FUNNY = ['bighead', 'wobble', 'spinhead', 'jelly'], EMOTES = ['confetti', 'horn', 'boing', 'quack', 'laser', 'drum', 'magic'], SCALE_MIN = .6, SCALE_MAX = 1.6;
 export const cleanName = s => String(s || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 12);
 export const cleanCode = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 export const colorOf = rgb => (Math.round(rgb[0] * 255 / 9) << 16) | (Math.round(rgb[1] * 255 / 9) << 8) | Math.round(rgb[2] * 255 / 9);
